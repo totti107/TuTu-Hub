@@ -328,7 +328,9 @@ class IptvRepository(
         private var lastError: String? = null
         private val cutoff = db.programs().maxRowId()                   // rows older than this belong to the previous guide
 
-        fun summary() = "%,d channels with a guide".format(linked)
+        /** Set when a guide was only partly downloaded (shown with the summary). */
+        var partialNote: String? = null
+        fun summary() = "%,d channels with a guide".format(linked) + (partialNote?.let { " · ⚠ $it" } ?: "")
 
         suspend fun run(sportsPhase: Boolean) {
             ArenaDb.beginGuideImport(db)
@@ -344,14 +346,16 @@ class IptvRepository(
                     linked += mapping.size
                     if (!sportsPhase) settings.updatePlaylist(p.id) { it.copy(lastEpg = System.currentTimeMillis()) }
                 }
-                // Drop the previous guide for the channels just refreshed (all of it after the last pass).
-                if (sportsPhase) newKeys.toList().chunked(500).forEach { db.programs().deleteUpToFor(cutoff, it) }
-                else db.programs().deleteUpTo(cutoff)
+                // Drop the previous guide only for the channels that just got a new one: if a download failed,
+                // those channels keep yesterday's guide instead of ending up empty. Old shows are trimmed by age.
+                newKeys.toList().chunked(500).forEach { db.programs().deleteUpToFor(cutoff, it) }
+                if (!sportsPhase && lastError == null && partialNote == null && newKeys.isNotEmpty()) db.programs().deleteUpTo(cutoff)
+                db.programs().deleteEndedBefore(now - 30 * 3600_000L)
             } finally {
                 progress(if (sportsPhase) "Indexing the sports guide…" else "Indexing the TV guide…")
                 ArenaDb.endGuideImport(db)
             }
-            if (total == 0 && lastError != null && !sportsPhase) throw IOException(lastError)
+            if (total == 0 && lastError != null && !sportsPhase) throw IOException("$lastError · the previous guide was kept")
         }
 
         private suspend fun portalGuide(p: Playlist, candidates: List<EpgCandidate>, sportsPhase: Boolean): Map<String, String> {
@@ -373,11 +377,38 @@ class IptvRepository(
         }
         private val portalCache = HashMap<String, Map<String, List<ProgramEntity>>>()
 
-        private fun download(url: String, ua: String?): java.io.File = files.getOrPut(url) {
+        /** Guide files whose download was cut off on every try (they're read as far as they go). */
+        val partial = HashSet<String>()
+
+        /**
+         * Downloads a guide, trying up to 3 times when the provider cuts the transfer off ("source exhausted prematurely").
+         * If every try breaks, the longest piece received is kept and read as far as it goes.
+         */
+        private suspend fun download(url: String, ua: String?): java.io.File = files[url] ?: run {
             val f = java.io.File(cacheDir, "guide-${url.hashCode().toUInt()}.xml")
-            val (stream, close) = open(url, ua)
-            try { f.outputStream().buffered().use { out -> stream.copyTo(out, 64 * 1024) } } finally { close() }
-            f
+            val best = java.io.File(cacheDir, "guide-${url.hashCode().toUInt()}.part")
+            var last: Exception? = null
+            for (attempt in 1..3) {
+                try {
+                    val (stream, close) = open(url, ua)
+                    try { f.outputStream().buffered().use { out -> stream.copyTo(out, 64 * 1024) } } finally { close() }
+                    best.delete()
+                    files[url] = f
+                    return f
+                } catch (e: Exception) {
+                    last = e
+                    if (f.length() > best.length()) { best.delete(); f.renameTo(best) }
+                    if (attempt < 3) { progress("TV guide download was cut off — trying again ($attempt/3)…"); kotlinx.coroutines.delay(attempt * 4_000L) }
+                }
+            }
+            if (best.length() > 256 * 1024) {
+                f.delete(); best.renameTo(f)
+                partial += url
+                files[url] = f
+                return f
+            }
+            best.delete()
+            throw last ?: IOException("TV guide download failed")
         }
 
         private suspend fun xmltvGuide(p: Playlist, candidates: List<EpgCandidate>, sportsPhase: Boolean): Map<String, String> {
@@ -430,8 +461,14 @@ class IptvRepository(
                     }
                     flush()
                     insertedKeys += wanted
+                    if (url in partial) partialNote = "${p.name}: the TV guide download was cut off by the provider; it's partly loaded."
                 } catch (e: Exception) {
-                    lastError = "${p.name} TV guide: ${e.message ?: e.javaClass.simpleName}"
+                    // A cut-off file ends mid-way: keep every show read before that point.
+                    runCatching { flush() }
+                    if (total > 0 && (url in partial || e is java.io.EOFException || e.message?.contains("exhausted", true) == true)) {
+                        insertedKeys += wanted
+                        partialNote = "${p.name}: the TV guide download was cut off by the provider; it's partly loaded."
+                    } else lastError = "${p.name} TV guide: ${e.message ?: e.javaClass.simpleName}"
                 }
             }
             return mapping

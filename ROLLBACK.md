@@ -77,3 +77,4 @@ If sound gets worse (e.g. soundbar Dolby), revert the extension mode / dependenc
 - 3.24.0 = build 1038 (Reality: 24/7 row; Home: Reality big tile, TV Guide/Catch-up/New today small, Recordings tile moved to Settings; New today screen via TVmaze).
 - 3.25.0 = build 1039 (New today: guide times + watch/remind sheet; Reality: search + remind; on-screen reminder popup).
 - 3.26.0 = build 1040 (My shows: Reality TV extra shows + New today followed shows with next air date).
+- 3.26.1 = build 1041 (guide: keep previous guide when a download fails, 3 tries on cut-off downloads, read partial guides).

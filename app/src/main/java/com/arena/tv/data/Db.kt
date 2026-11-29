@@ -155,6 +155,7 @@ interface ProgramDao {
     suspend fun search(match: String, from: Long, to: Long, limit: Int): List<ProgramEntity>
     @Query("SELECT COALESCE(MAX(rowId), 0) FROM programs") fun maxRowId(): Long
     @Query("DELETE FROM programs WHERE rowId <= :cutoff") fun deleteUpTo(cutoff: Long)
+    @Query("DELETE FROM programs WHERE stop < :before") fun deleteEndedBefore(before: Long)
     @Query("DELETE FROM programs WHERE rowId <= :cutoff AND epgKey IN (:keys)") fun deleteUpToFor(cutoff: Long, keys: List<String>)
     @Query("SELECT * FROM programs WHERE epgKey = :key AND stop > :from AND start < :to ORDER BY start")
     suspend fun schedule(key: String, from: Long, to: Long): List<ProgramEntity>
