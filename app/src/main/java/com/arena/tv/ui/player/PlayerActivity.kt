@@ -134,6 +134,10 @@ class PlayerActivity : ComponentActivity() {
     /** The current stream was opened with the hidden-caption search. */
     private var captionSearch = false
     private var playJob: Job? = null
+    /** Live pause / rewind loop for the channel on screen (TS channels, Settings → Playback → Live pause). */
+    private var shift: LiveBuffer? = null
+    /** Channels where live pause failed: played normally. */
+    private val noShift = HashSet<String>()
     private var lastIndex: Int? = null
     private var sleepJob: Job? = null
     private var guideJob: Job? = null
@@ -190,9 +194,15 @@ class PlayerActivity : ComponentActivity() {
                 delay(1000)
                 val p = player ?: continue
                 if (!ui.value.controls) continue
-                val off = if (p.isCurrentMediaItemLive) p.currentLiveOffset else androidx.media3.common.C.TIME_UNSET
-                val behind = if (off == androidx.media3.common.C.TIME_UNSET || off < 15_000) null else ((off - 5_000) / 1000).toInt()
-                if (behind != ui.value.behindLive) ui.value = ui.value.copy(behindLive = behind)
+                val b = shift
+                val behind = if (b != null) {
+                    if (b.rate <= 0) null else ((b.end - shiftShown(b, p)) / b.rate).toInt().takeIf { it >= 8 }
+                } else {
+                    val off = if (p.isCurrentMediaItemLive) p.currentLiveOffset else androidx.media3.common.C.TIME_UNSET
+                    if (off == androidx.media3.common.C.TIME_UNSET || off < 15_000) null else ((off - 5_000) / 1000).toInt()
+                }
+                val seekable = b != null || p.isCurrentMediaItemSeekable
+                if (behind != ui.value.behindLive || seekable != ui.value.seekable) ui.value = ui.value.copy(behindLive = behind, seekable = seekable)
             }
         }
     }
@@ -307,9 +317,58 @@ class PlayerActivity : ComponentActivity() {
     }
     fun showControls(show: Boolean) { ui.value = ui.value.copy(controls = show, panel = if (show) ui.value.panel else null) }
     fun setPanel(panel: String?) { ui.value = ui.value.copy(panel = panel, controls = true) }
-    fun togglePlay() { player?.let { if (it.isPlaying) it.pause() else it.play() } }
+    fun togglePlay() {
+        val p = player ?: return
+        if (!p.isPlaying) { p.play(); return }
+        p.pause()
+        // Paused on a channel that came straight from the preview: start the live pause loop now, so play continues from here.
+        val ch = ui.value.channel ?: return
+        if (shift == null && ui.value.format == "TS" && shiftAllowed(ch)) lifecycleScope.launch {
+            val r = runCatching { app.streams.resolve(ch, triedAlt) }.getOrNull() ?: return@launch
+            if (r.forceHls || r.url.contains("m3u8", true) || player !== p || ui.value.channel?.id != ch.id) return@launch
+            if (startShift(ch, r.url, r.userAgent)) { p.setMediaSource(shiftSource(0)); p.prepare() } // stays paused
+        }
+    }
+
+    // ---------------- live pause / rewind ----------------
+    private fun shiftAllowed(ch: ChannelEntity) = app.prefs.value.liveBuffer != "off" && ch.id !in noShift && ui.value.casting == null
+
+    private fun startShift(ch: ChannelEntity, url: String, ua: String?): Boolean {
+        val (dir, size) = LiveBuffer.plan(cacheDir, app.prefs.value.liveBuffer) ?: return false
+        shift = LiveBuffer(app.http, url, ua, ch.referrer, dir, size)
+        // The preview must not take over this player's loop when full screen closes.
+        Streams.sharedChannel = null
+        return true
+    }
+
+    private fun shiftSource(at: Long): androidx.media3.exoplayer.source.MediaSource {
+        val b = shift!!
+        val captions = app.prefs.value.hiddenCaptions && ui.value.channel?.id !in badCaptions
+        captionSearch = captions
+        return androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(b.factory(), Streams.extractors(captions))
+            .createMediaSource(MediaItem.fromUri("tutubuffer://live/$at"))
+    }
+
+    private fun closeShift() { shift?.close(); shift = null }
+
+    /** Byte position of the picture on screen (the player reads a little ahead of it). */
+    private fun shiftShown(b: LiveBuffer, p: Player): Long =
+        b.readPos - ((p.bufferedPosition - p.currentPosition).coerceAtLeast(0) / 1000.0 * b.rate).toLong()
+
+    private fun shiftTo(target: Long) {
+        val b = shift ?: return; val p = player ?: return
+        val at = target.coerceIn(b.start, maxOf(b.start, b.end - (b.rate * 1.5).toLong()))
+        p.setMediaSource(shiftSource(at)); p.prepare(); p.play()
+    }
+
     fun seekBy(ms: Long) {
         val p = player ?: return
+        shift?.let { b ->
+            if (b.rate <= 0) return
+            val target = shiftShown(b, p) + (ms / 1000.0 * b.rate).toLong()
+            if (ms > 0 && target >= b.end - (b.rate * 3).toLong()) goLive() else shiftTo(target)
+            return
+        }
         if (!p.isCurrentMediaItemSeekable) return
         p.seekTo((p.currentPosition + ms).coerceAtLeast(0))
     }
@@ -330,7 +389,10 @@ class PlayerActivity : ComponentActivity() {
         playChannel(best.channelId)
     }
 
-    fun goLive() { player?.seekToDefaultPosition(); player?.play() }
+    fun goLive() {
+        shift?.let { b -> shiftTo(b.end); return }
+        player?.seekToDefaultPosition(); player?.play()
+    }
 
     fun setSleep(minutes: Int?) {
         sleepJob?.cancel()
@@ -516,7 +578,7 @@ class PlayerActivity : ComponentActivity() {
                     }
                     override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                         if (app.prefs.value.matchFrameRate) player?.videoFormat?.frameRate?.let { Streams.matchFrameRate(this@PlayerActivity, it) }
-                        ui.value = ui.value.copy(badges = badges(), seekable = player?.isCurrentMediaItemSeekable == true)
+                        ui.value = ui.value.copy(badges = badges(), seekable = shift != null || player?.isCurrentMediaItemSeekable == true)
                     }
                     override fun onIsPlayingChanged(isPlaying: Boolean) { ui.value = ui.value.copy(playing = isPlaying) }
                 }
@@ -568,7 +630,7 @@ class PlayerActivity : ComponentActivity() {
     private fun play(ch: ChannelEntity, forceHls: Boolean) {
         val p = player ?: return
         // While casting, changing channel changes what the Cast device plays.
-        if (ui.value.casting != null) { castChannel(ch); return }
+        if (ui.value.casting != null) { closeShift(); castChannel(ch); return }
         ui.value = ui.value.copy(buffering = true)
         playJob?.cancel()
         playJob = lifecycleScope.launch {
@@ -582,6 +644,11 @@ class PlayerActivity : ComponentActivity() {
                 r.url.substringBefore('?').endsWith(".mp4", true) -> "MP4"
                 else -> "TS"
             })
+            closeShift()
+            if (!hls && shiftAllowed(ch) && startShift(ch, r.url, r.userAgent)) {
+                p.setMediaSource(shiftSource(0)); p.prepare(); p.play()
+                return@launch
+            }
             val item = MediaItem.Builder().setUri(Uri.parse(r.url)).apply {
                 if (hls) setMimeType(MimeTypes.APPLICATION_M3U8)
             }.build()
@@ -618,6 +685,16 @@ class PlayerActivity : ComponentActivity() {
 
     private fun handleError(e: PlaybackException) {
         val ch = ui.value.channel
+        // Live pause: paused longer than the loop holds → continue from the oldest saved moment.
+        shift?.let { b ->
+            if (hasCause<LiveBuffer.BehindException>(e)) { notice("Paused for a long time — continuing from the oldest saved moment"); shiftTo(b.start + (b.rate * 2).toLong()); return }
+            // Anything else while using the loop: play this channel the normal way (no live pause for it).
+            if (ch != null && e.errorCode != PlaybackException.ERROR_CODE_DECODING_FAILED && e.errorCode != PlaybackException.ERROR_CODE_DECODER_INIT_FAILED) {
+                noShift += ch.id; closeShift()
+                notice("Live pause isn't available on this channel")
+                play(ch, forceHls = triedHls); return
+            }
+        }
         // The subtitle / caption part failed (not the picture or sound): carry on without subtitles.
         val failedType = (e as? androidx.media3.exoplayer.ExoPlaybackException)
             ?.takeIf { it.type == androidx.media3.exoplayer.ExoPlaybackException.TYPE_RENDERER }
@@ -728,6 +805,10 @@ class PlayerActivity : ComponentActivity() {
                 KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> { zap(-1); return true }
                 KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> { zap(+1); return true }
                 KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { togglePlay(); return true }
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> { if (player?.isPlaying == true) togglePlay(); return true }
+                KeyEvent.KEYCODE_MEDIA_PLAY -> { if (player?.isPlaying == false) togglePlay(); return true }
+                KeyEvent.KEYCODE_MEDIA_REWIND -> { seekBy(-10_000); showControls(true); return true }
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { seekBy(10_000); showControls(true); return true }
                 KeyEvent.KEYCODE_CAPTIONS -> { cycleSubtitles(); return true }
                 KeyEvent.KEYCODE_BACK -> when {
                     st.panel != null -> { setPanel(null); return true }
@@ -787,6 +868,8 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        // The live pause loop ends with full screen; the preview reconnects to the channel normally.
+        if (shift != null) { runCatching { player?.stop() }; closeShift(); Streams.sharedChannel = null }
         // Hand the shared player back (not released): the Live TV preview continues with this channel.
         ui.value.channel?.takeIf { !it.adult }?.id?.let { Streams.nowPlaying.value = it }
         detachPlayer()

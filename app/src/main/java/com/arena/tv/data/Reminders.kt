@@ -99,6 +99,7 @@ class Reminders(private val context: Context) {
         val p = c.settings.current().prefs
         when (i.getStringExtra("kind")) {
             "check" -> {
+                runCatching { Expiry.check(context) }
                 val s = c.settings.current()
                 val sports = c.db.user().teams().first().map { it.key.substringBefore(':') }.toSet()
                 if (sports.isEmpty() || (!p.remindTeams && !p.finalScores)) return

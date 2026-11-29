@@ -51,6 +51,8 @@ data class Playlist(
     val movieCount: Int = 0,
     val seriesCount: Int = 0,
     val error: String? = null,
+    /** When the provider says the subscription ends (0 = unknown / never). */
+    val expiresAt: Long = 0,
 ) {
     val valid get() = when (type) {
         SourceType.NONE -> false
@@ -145,6 +147,10 @@ data class Prefs(
     val realityShows: List<String> = emptyList(),
     /** Shows you follow in New today (their new episodes are listed first, with the next air date). */
     val myShows: List<String> = emptyList(),
+    /** Live pause / rewind on TS channels: "off", "memory" (2–3 min, no storage) or minutes kept on storage ("15", "30", "60"). */
+    val liveBuffer: String = "15",
+    /** Subscription reminders already sent ("playlistId|end|days"). */
+    val expiryWarned: List<String> = emptyList(),
 )
 
 data class TraktAuth(

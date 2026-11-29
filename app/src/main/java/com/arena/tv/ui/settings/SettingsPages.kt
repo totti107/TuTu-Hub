@@ -96,7 +96,7 @@ fun SettingsMenu(selected: SettingsPage?, wide: Boolean, modifier: Modifier = Mo
 }
 
 @Composable
-private fun SetCard(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
+internal fun SetCard(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(14.dp))
         .background(ArenaColors.Surface).padding(horizontal = 16.dp, vertical = 10.dp)) {
         title?.let { Text(it.uppercase(), color = ArenaColors.Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp,
@@ -138,6 +138,10 @@ fun LazyListScope.playbackItems(p: Prefs, set: ((Prefs) -> Prefs) -> Unit, start
                 listOf("low" to "Low · starts fastest", "balanced" to "Balanced", "high" to "High · smoothest"), p.buffer) { v -> set { it.copy(buffer = v) } }
             SwitchRow("Match frame rate", "Switches the TV to the video's refresh rate (50 Hz for most sport, 24 Hz for films). Smoother motion; the screen may blink once.",
                 p.matchFrameRate) { v -> set { it.copy(matchFrameRate = v) } }
+            ChoiceRow("Live pause", "Pause and rewind live channels (TS streams), even without catch-up. The video is kept in a loop that " +
+                "never grows and is deleted when you change channel. With little storage free it keeps 1–3 minutes in memory instead.",
+                listOf("off" to "Off", "memory" to "Memory only · 1–3 min", "15" to "15 minutes", "30" to "30 minutes", "60" to "60 minutes"), p.liveBuffer) { v ->
+                set { it.copy(liveBuffer = v) } }
         }
     }
     item {

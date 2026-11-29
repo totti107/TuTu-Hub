@@ -78,3 +78,4 @@ If sound gets worse (e.g. soundbar Dolby), revert the extension mode / dependenc
 - 3.25.0 = build 1039 (New today: guide times + watch/remind sheet; Reality: search + remind; on-screen reminder popup).
 - 3.26.0 = build 1040 (My shows: Reality TV extra shows + New today followed shows with next air date).
 - 3.26.1 = build 1041 (guide: keep previous guide when a download fails, 3 tries on cut-off downloads, read partial guides).
+- 3.27.0 = build 1042 (Live pause on TS channels via rolling buffer, default 15 min, Settings → Playback → Live pause; subscription expiry card + reminders 15/7/3/1 days). If live channels misbehave, set Live pause to Off first; rollback target 3.26.1 (1041).

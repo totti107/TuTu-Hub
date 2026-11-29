@@ -145,6 +145,24 @@ fun SettingsScreen() {
             if (pg == SettingsPage.PLAYLISTS) {
             // ---------------- Playlists ----------------
             item { SectionHeader("Playlists") }
+            // Subscription end dates, with the reminder schedule.
+            settings.playlists.mapNotNull { pl -> com.arena.tv.data.Expiry.of(pl).takeIf { it > 0 }?.let { pl to it } }.takeIf { it.isNotEmpty() }?.let { subs ->
+                item {
+                    SetCard("Subscription") {
+                        val now = System.currentTimeMillis()
+                        subs.forEach { (pl, end) ->
+                            val days = (end - now) / 86_400_000L
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
+                                Text(pl.name, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                                Text("Expires ${com.arena.tv.data.Expiry.date(end)} · ${com.arena.tv.data.Expiry.left(end, now)}", fontWeight = FontWeight.SemiBold,
+                                    color = when { days < 3 -> ArenaColors.Live; days < 15 -> ArenaColors.Gold; else -> ArenaColors.Accent })
+                            }
+                        }
+                        Text("You'll get a reminder 15 days, 7 days, 3 days and 24 hours before it ends (on screen when TuTu is open, and as a notification).",
+                            color = ArenaColors.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+                    }
+                }
+            }
             if (settings.playlists.size > 1) item {
                 Column(Modifier.padding(horizontal = 16.dp)) {
                     Text("Show", color = ArenaColors.Muted, fontSize = 13.sp)

@@ -109,6 +109,7 @@ class MainActivity : ComponentActivity() {
         }
         com.arena.tv.data.LibraryUpdates.arm(this)
         app.trakt.syncIfStale()
+        lifecycleScope.launch { runCatching { com.arena.tv.data.Expiry.check(this@MainActivity) } }
         if (savedInstanceState == null) app.updater.check()
         // The start screen is a setting; read it before the first frame.
         val prefs = kotlinx.coroutines.runBlocking { app.settings.current().prefs }
@@ -163,6 +164,12 @@ private fun ArenaRoot() {
             ) { pad -> Box(Modifier.padding(pad)) { Graph(nav) { go(Section.SETTINGS) } } }
         }
         com.arena.tv.ui.components.ReminderPopup()
+        val expiry by context.app.expiryNotice.collectAsState()
+        expiry?.let { msg ->
+            androidx.compose.material3.AlertDialog(onDismissRequest = { context.app.expiryNotice.value = null }, containerColor = ArenaColors.Panel,
+                title = { Text("⚠ Subscription ending") }, text = { Text(msg) },
+                confirmButton = { androidx.compose.material3.Button(onClick = { context.app.expiryNotice.value = null }) { Text("OK") } })
+        }
         mini?.let { m ->
             Box(Modifier.fillMaxSize().systemBarsPadding().padding(20.dp), contentAlignment = Alignment.BottomEnd) {
                 com.arena.tv.ui.components.MiniPlayer(m, miniFocus)

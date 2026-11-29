@@ -305,6 +305,7 @@ class IptvRepository(
         db.channels().replacePlaylist(p.id, entities.map { e -> oldKeys[e.id]?.let { e.copy(epgKey = it) } ?: e })
         settings.updatePlaylist(p.id) {
             it.copy(lastRefresh = System.currentTimeMillis(), advertisedEpg = epgUrls.joinToString(","), account = account.ifEmpty { it.account },
+                expiresAt = when (p.type) { SourceType.XTREAM -> xtream.lastExpiry; SourceType.MAC -> stalker.lastExpiry; else -> 0L }.takeIf { e -> e > 0 } ?: it.expiresAt,
                 channelCount = channels.size, error = null)
         }
         return m3uVod

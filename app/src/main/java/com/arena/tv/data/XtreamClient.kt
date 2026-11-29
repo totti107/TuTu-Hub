@@ -28,6 +28,9 @@ class XtreamClient(private val http: OkHttpClient) {
         }
     }
 
+    /** Subscription end of the last account loaded (milliseconds; 0 = none / unlimited). */
+    @Volatile var lastExpiry = 0L
+
     private fun get(url: String, ua: String?): JsonElement {
         val b = Request.Builder().url(url)
         if (!ua.isNullOrBlank()) b.header("User-Agent", ua)
@@ -51,6 +54,7 @@ class XtreamClient(private val http: OkHttpClient) {
         if (info == null || info["auth"].s == "0") throw IOException("Login failed: wrong username or password")
         val tz = (login["server_info"] as? JsonObject)?.get("timezone").s ?: "UTC"
         val status = info["status"].s ?: "?"
+        lastExpiry = info["exp_date"].s?.toLongOrNull()?.times(1000) ?: 0L
         val exp = info["exp_date"].s?.toLongOrNull()?.let { DateFormat.getDateInstance().format(Date(it * 1000)) }
         val account = buildString {
             append("Status: $status")

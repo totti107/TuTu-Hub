@@ -50,6 +50,8 @@ class AppContainer(context: Context) {
     val miniPlayer = kotlinx.coroutines.flow.MutableStateFlow<com.arena.tv.MiniPlayback?>(null)
     /** A planner reminder that just went off, shown on screen by whichever screen is open. */
     val dueReminder = kotlinx.coroutines.flow.MutableStateFlow<com.arena.tv.ui.components.DueReminder?>(null)
+    /** "Your subscription ends in 3 days" — shown once as a message on screen. */
+    val expiryNotice = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     /** Home screen shortcuts into Live TV: "favorites" or "guide". */
     val liveRequest = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 

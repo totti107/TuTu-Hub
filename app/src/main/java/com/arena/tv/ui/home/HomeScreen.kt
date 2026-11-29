@@ -77,6 +77,7 @@ import com.arena.tv.ui.components.IconAction
 import com.arena.tv.ui.components.LocalWide
 import com.arena.tv.ui.components.Logo
 import com.arena.tv.ui.theme.ArenaColors
+import com.arena.tv.app
 import com.arena.tv.ui.theme.focusOutline
 import kotlinx.coroutines.delay
 
@@ -105,6 +106,8 @@ data class HomeData(
     /** Installed version and what the updater knows ("3.11.0 available", downloading…). */
     val version: String = "", val update: com.arena.tv.data.Updater.State = com.arena.tv.data.Updater.State.Idle,
     val latest: String? = null,
+    /** Subscription ending soon (shown instead of the tip). */
+    val expiry: String? = null,
 ) { val liveCount get() = games.count { it.isLive } }
 
 private val TIPS = listOf(
@@ -139,8 +142,10 @@ fun HomeScreen(a: HomeActions) {
     val games by vm.games.collectAsStateWithLifecycle()
     val update by vm.update.collectAsStateWithLifecycle()
     val latest by vm.latest.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val st by remember { context.app.settings.flow }.collectAsStateWithLifecycle(initialValue = null)
     HomeContent(HomeData(channels, movies, series, favorites, hasSource, logos, mp, sp, resume, games, { vm.reload() }, { vm.updateTile() },
-        vm.version, update, latest?.version), a)
+        vm.version, update, latest?.version, expiry = st?.let { com.arena.tv.data.Expiry.homeWarning(it.playlists) }), a)
 }
 
 @Composable
@@ -157,7 +162,7 @@ fun HomeContent(d: HomeData, a: HomeActions) {
             },
             right = { IconAction(Icons.Rounded.Settings, "Settings", onClick = a.settings) },
         )
-        Text(tip, color = ArenaColors.Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        Text(d.expiry ?: tip, color = if (d.expiry != null) ArenaColors.Gold else ArenaColors.Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(start = if (wide) 42.dp else 16.dp, end = 16.dp, bottom = 6.dp).offset(y = if (wide) (-12).dp else 0.dp))
         if (wide) WideHome(vm, a) else PhoneHome(vm, a)
     }

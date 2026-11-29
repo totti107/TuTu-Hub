@@ -243,6 +243,19 @@ class StalkerClient(private val http: OkHttpClient) {
         catch (e: IOException) { val n = session(p, fresh = true); request(p, "${n.endpoint}?$query&JsHttpRequest=1-xml", n.token, n.rawCookie, box = n.box) }
     }
 
+    /** Subscription end of the last portal loaded (milliseconds; 0 = unknown). */
+    @Volatile var lastExpiry = 0L
+
+    /** Portals write the end date many ways ("2027-03-21 00:00:00", "March 21, 2027, 12:00 am"…). */
+    private fun parseDate(v: String?): Long {
+        val t = v?.trim()?.takeIf { it.isNotEmpty() && it != "0000-00-00 00:00:00" } ?: return 0L
+        t.toLongOrNull()?.let { return if (it > 100_000_000_000L) it else it * 1000 }
+        for (f in listOf("yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd", "MMMM d, yyyy, h:mm a", "MMMM d, yyyy", "dd.MM.yyyy", "dd/MM/yyyy", "MM/dd/yyyy")) {
+            runCatching { java.text.SimpleDateFormat(f, java.util.Locale.US).apply { isLenient = false }.parse(t)?.time }.getOrNull()?.let { return it }
+        }
+        return 0L
+    }
+
     /** Live channels with categories. Stream URLs are stored as "stalker:<cmd>" and resolved at play time. */
     fun load(p: Playlist): Pair<List<ParsedChannel>, String> {
         val genreList = call(p, "type=itv&action=get_genres").o("js").arr()
@@ -270,6 +283,7 @@ class StalkerClient(private val http: OkHttpClient) {
         }
         val account = runCatching {
             val info = call(p, "type=account_info&action=get_main_info").o("js")
+            lastExpiry = parseDate(info.o("end_date").s() ?: info.o("expire_billing_date").s() ?: info.o("phone").s())
             listOfNotNull(info.o("phone").s()?.let { "Expires $it" }, info.o("tariff_plan").s()).joinToString(" · ")
         }.getOrDefault("")
         return channels to account.ifEmpty { "MAC ${normalizeMac(p.mac)}" }
