@@ -8,6 +8,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import com.arena.tv.ui.components.holdOk
+import com.arena.tv.ui.components.pageKeys
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.horizontalScroll
@@ -192,7 +193,7 @@ private fun CategoryPane(vm: LiveTvViewModel, sporty: Boolean, modifier: Modifie
     // ▲ / ▼ on the right: one page of categories per press (remote), or drag (touch).
     val catState = androidx.compose.foundation.lazy.rememberLazyListState()
     Box(modifier.panel()) {
-    LazyColumn(Modifier.fillMaxSize().padding(end = 30.dp), state = catState, contentPadding = PaddingValues(12.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(end = 30.dp).pageKeys(catState), state = catState, contentPadding = PaddingValues(12.dp)) {
         header?.let { h -> item { Box(Modifier.padding(bottom = 10.dp)) { h() } } }
         item {
             com.arena.tv.ui.components.TvTextField(gq, { vm.groupQuery.value = it }, Modifier.fillMaxWidth().padding(bottom = 8.dp),
@@ -293,7 +294,7 @@ private fun ChannelList(vm: LiveTvViewModel, modifier: Modifier, wide: Boolean =
         if (vm.focusSelected.value) { kotlinx.coroutines.delay(150); runCatching { selectedFocus.requestFocus() }; vm.focusSelected.value = false }
     }
     Box(modifier) {
-    LazyColumn(Modifier.fillMaxSize().padding(end = 32.dp), state = listState, contentPadding = PaddingValues(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(end = 32.dp).pageKeys(listState), state = listState, contentPadding = PaddingValues(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         itemsIndexed(channels, key = { _, c -> c.id }) { i, ch ->
             Box(if (selected?.id == ch.id) Modifier.focusRequester(selectedFocus) else Modifier) {
                 ChannelCard(i + 1, ch, guide[ch.id], wide && selected?.id == ch.id, ch.id in favs,

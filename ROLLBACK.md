@@ -81,3 +81,4 @@ If sound gets worse (e.g. soundbar Dolby), revert the extension mode / dependenc
 - 3.27.0 = build 1042 (Live pause on TS channels via rolling buffer, default 15 min, Settings → Playback → Live pause; subscription expiry card + reminders 15/7/3/1 days). If live channels misbehave, set Live pause to Off first; rollback target 3.26.1 (1041).
 - 3.27.1 = build 1043 (New today cached 30 min + warmed from Home; Reality work off the main thread).
 - 3.28.0 = build 1044 (Back twice on Home exits; page up/down + drag scroller on Live TV category and channel lists).
+- 3.28.1 = build 1045 (page bar is a focus stop between lists, ▲/▼ page while on it; CH+/CH− page through category and channel lists).

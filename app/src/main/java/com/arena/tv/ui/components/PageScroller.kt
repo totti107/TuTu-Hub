@@ -35,7 +35,19 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import com.arena.tv.ui.theme.focusOutline
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.composed
 import kotlinx.coroutines.launch
 
 /** Jumps a list one screenful up or down. */
@@ -46,8 +58,26 @@ suspend fun LazyListState.page(down: Boolean) {
 }
 
 /**
- * Slim page-up / page-down control for long lists: ▲ and ▼ buttons for the remote (one screenful per press),
- * and a thumb you can drag on touch screens. Hidden when everything fits on screen.
+ * Remote: CH+ / CH− (or Page up / down) on any item of the list jumps one screenful, keeping the focus on an item there.
+ * Put it on the list itself (or a box around it).
+ */
+fun Modifier.pageKeys(state: LazyListState): Modifier = composed {
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    onPreviewKeyEvent { e ->
+        val up = e.key == Key.ChannelUp || e.key == Key.PageUp
+        val down = e.key == Key.ChannelDown || e.key == Key.PageDown
+        if (!up && !down) return@onPreviewKeyEvent false
+        if (e.type == KeyEventType.KeyDown) {
+            val n = state.layoutInfo.visibleItemsInfo.size.coerceAtLeast(2) - 1
+            for (i in 0 until n) if (!focus.moveFocus(if (down) FocusDirection.Down else FocusDirection.Up)) break
+        }
+        true
+    }
+}
+
+/**
+ * Slim page-up / page-down bar for long lists. Remote: move onto it (it sits between the lists) and press ▲ / ▼ to jump a
+ * screenful at a time; ◀ ▶ leave it. Touch: tap the arrows or drag the handle. Hidden when everything fits on screen.
  */
 @Composable
 fun PageScroller(state: LazyListState, modifier: Modifier = Modifier) {
@@ -57,10 +87,23 @@ fun PageScroller(state: LazyListState, modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
     val frac by remember { derivedStateOf { if (total <= 1) 0f else state.firstVisibleItemIndex.toFloat() / (total - shown).coerceAtLeast(1) } }
     var trackH by remember { mutableIntStateOf(1) }
+    var focused by remember { mutableStateOf(false) }
     val density = LocalDensity.current
-    Column(modifier.width(34.dp).fillMaxHeight().padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        PageButton(Icons.Rounded.KeyboardArrowUp, "Page up") { scope.launch { state.page(false) } }
+    Column(modifier.width(34.dp).fillMaxHeight().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp))
+        .background(if (focused) Color(0x33FFFFFF) else Color.Transparent)
+        .then(if (focused) Modifier.border(2.dp, Color.White, RoundedCornerShape(12.dp)) else Modifier)
+        .onFocusChanged { focused = it.isFocused }
+        .onKeyEvent { e ->
+            if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
+            when (e.key) {
+                Key.DirectionUp, Key.ChannelUp, Key.PageUp -> { scope.launch { state.page(false) }; true }
+                Key.DirectionDown, Key.ChannelDown, Key.PageDown -> { scope.launch { state.page(true) }; true }
+                else -> false
+            }
+        }
+        .focusable(),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        PageButton(Icons.Rounded.KeyboardArrowUp, "Page up", focused) { scope.launch { state.page(false) } }
         Box(Modifier.weight(1f).width(14.dp).onSizeChanged { trackH = it.height.coerceAtLeast(1) }
             .pointerInput(total, shown) {
                 detectVerticalDragGestures { change, _ ->
@@ -71,16 +114,17 @@ fun PageScroller(state: LazyListState, modifier: Modifier = Modifier) {
             Box(Modifier.width(4.dp).fillMaxHeight().clip(CircleShape).background(Color(0x22FFFFFF)))
             val thumb = 36.dp
             val y = with(density) { ((trackH - thumb.toPx()) * frac.coerceIn(0f, 1f)).toDp() }
-            Box(Modifier.offset(y = y).width(8.dp).height(thumb).clip(CircleShape).background(Color(0x99FFFFFF)))
+            Box(Modifier.offset(y = y).width(8.dp).height(thumb).clip(CircleShape).background(if (focused) Color.White else Color(0x99FFFFFF)))
         }
-        PageButton(Icons.Rounded.KeyboardArrowDown, "Page down") { scope.launch { state.page(true) } }
+        PageButton(Icons.Rounded.KeyboardArrowDown, "Page down", focused) { scope.launch { state.page(true) } }
     }
 }
 
 @Composable
-private fun PageButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-    Box(Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).background(Color(0x1FFFFFFF)).focusOutline(RoundedCornerShape(10.dp))
-        .clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, label, tint = Color.White, modifier = Modifier.size(22.dp))
+private fun PageButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, active: Boolean, onClick: () -> Unit) {
+    // Touch only: the remote uses the whole bar (▲ / ▼ while it's selected).
+    Box(Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).background(if (active) Color.White else Color(0x1FFFFFFF))
+        .focusProperties { canFocus = false }.clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(icon, label, tint = if (active) Color.Black else Color.White, modifier = Modifier.size(22.dp))
     }
 }
