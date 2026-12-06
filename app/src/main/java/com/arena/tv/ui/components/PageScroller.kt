@@ -63,13 +63,20 @@ suspend fun LazyListState.page(down: Boolean) {
  */
 fun Modifier.pageKeys(state: LazyListState): Modifier = composed {
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
-    onPreviewKeyEvent { e ->
+    // Whether the focus is still inside this list (updated right away as the focus moves).
+    val inside = remember { booleanArrayOf(false) }
+    onFocusChanged { inside[0] = it.hasFocus }.onPreviewKeyEvent { e ->
         val up = e.key == Key.ChannelUp || e.key == Key.PageUp
         val down = e.key == Key.ChannelDown || e.key == Key.PageDown
         if (!up && !down) return@onPreviewKeyEvent false
         if (e.type == KeyEventType.KeyDown) {
             val n = state.layoutInfo.visibleItemsInfo.size.coerceAtLeast(2) - 1
-            for (i in 0 until n) if (!focus.moveFocus(if (down) FocusDirection.Down else FocusDirection.Up)) break
+            val dir = if (down) FocusDirection.Down else FocusDirection.Up
+            for (i in 0 until n) {
+                if (!focus.moveFocus(dir)) break
+                // Went past the first / last item (onto the buttons above): step back and stop there.
+                if (!inside[0]) { focus.moveFocus(if (down) FocusDirection.Up else FocusDirection.Down); break }
+            }
         }
         true
     }
