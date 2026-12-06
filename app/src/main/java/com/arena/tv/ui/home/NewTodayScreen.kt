@@ -43,6 +43,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.arena.tv.app
+import com.arena.tv.AppContainer
+import kotlinx.coroutines.sync.withLock
 import com.arena.tv.data.ChannelEntity
 import com.arena.tv.data.NewEpisode
 import com.arena.tv.data.VodEntity
@@ -96,59 +98,8 @@ fun NewTodayScreen(onOpenVod: (String) -> Unit = {}) {
     var editShows by remember { mutableStateOf(false) }
     if (editShows) MyShowsDialog("My shows", "New episodes of these shows are listed first, with the next air date even when it isn't today.",
         mine, { n -> setMine { l -> if (l.any { norm(it) == norm(n) }) l else l + n } }, { n -> setMine { l -> l - n } }) { editShows = false }
-    val data by produceState<NewToday?>(null, mine) {
-        val s = app.settings.current()
-        val countries = s.regions.mapNotNull { when (it) { Region.US -> "US"; Region.UK -> "GB"; Region.CA -> "CA"; Region.AU -> "AU"; else -> null } }.ifEmpty { listOf("US") }
-        val eps = runCatching { app.newEpisodes.today(countries) }.getOrDefault(emptyList())
-        val channels = app.db.channels().safeOnce().map { it to words(it.name) }
-        val watching = (app.db.vod().continueWatching().first().map { it.vodKey } + app.db.vod().favoriteKeys().first()).toSet()
-        // Series library by tidy name ("4K: The Kardashians (2022)" → "the kardashians"); regular copies before 4K ones.
-        val library = app.db.vod().allOf(VodKind.SERIES).sortedBy { if (Regex("""(?i)4k|uhd""").containsMatchIn(it.name)) 1 else 0 }
-            .groupBy { norm(it.name) }
-        val items = eps.take(400).map { e ->
-            val series = library[norm(e.show)]?.firstOrNull()
-            val ch = e.network?.let { channelFor(it, channels, e.country) }
-            NewItem(e, ch, series, series != null && series.key in watching)
-        }
-            .toMutableList()
-        // Find the actual showing in your TV guide (channel + time) for the shows that matter most.
-        val now = System.currentTimeMillis()
-        suspend fun findLive(i: NewItem): ShowOnChannel? {
-            val words = norm(i.ep.show).split(' ').filter { it.length > 1 }.take(6).ifEmpty { return null }
-            val match = words.joinToString(" ")
-            val progs = runCatching { app.db.programs().search(match, now - 2 * 3600_000L, now + 30 * 3600_000L, 40) }.getOrDefault(emptyList())
-                .filter { norm(it.title) == norm(i.ep.show) || norm(it.title).startsWith(norm(i.ep.show) + " ") }
-                .filter { it.stop > now }
-            if (progs.isEmpty()) return null
-            val chans = app.db.channels().safeByEpgKeys(progs.map { it.epgKey }.distinct()).groupBy { it.epgKey }
-            return progs.sortedBy { it.start }.firstNotNullOfOrNull { p ->
-                val list = chans[p.epgKey] ?: return@firstNotNullOfOrNull null
-                val ch = list.firstOrNull { c -> i.channel != null && c.id == i.channel.id } ?: list.first()
-                ShowOnChannel(p, ch)
-            }
-        }
-        for (k in items.indices) {
-            val i = items[k]
-            if (i.ep.streaming == null && (i.series != null || i.channel != null || k < 120)) findLive(i)?.let { items[k] = i.copy(live = it, channel = it.channel) }
-        }
-        // Shows you follow: today's episode if there is one, otherwise the next one announced.
-        val followed = mine.mapNotNull { name ->
-            items.firstOrNull { norm(it.ep.show) == norm(name) } ?: runCatching { app.newEpisodes.next(name) }.getOrNull()?.let { e ->
-                val series = library[norm(e.show)]?.firstOrNull()
-                val base = NewItem(e, e.network?.let { channelFor(it, channels, e.country) }, series, true)
-                findLive(base)?.let { base.copy(live = it, channel = it.channel) } ?: base
-            }
-        }.sortedBy { it.time?.takeIf { t -> it.ep.upcoming && t > now - 6 * 3600_000L } ?: Long.MAX_VALUE }
-        val used = HashSet<Long>()
-        fun List<NewItem>.claim() = filter { used.add(it.ep.showId) }
-        val mineItems = followed.claim()
-        val yours = items.filter { it.yours }.claim()
-        val inLibrary = items.filter { it.series != null }.claim()
-        val onChannels = items.filter { it.channel != null }.sortedBy { it.time ?: Long.MAX_VALUE }.claim()
-        val streaming = items.filter { it.ep.streaming != null }.claim().take(60)
-        val other = items.claim().take(60)
-        value = NewToday(mineItems, yours, inLibrary, onChannels, streaming, other, eps.isEmpty())
-    }
+    // Shown straight away from the last time it was worked out (kept for 30 minutes); refreshed in the background.
+    val data by produceState(NewTodayCache.cached(mine), mine) { value = NewTodayCache.load(app, mine) }
     var sheet by remember { mutableStateOf<NewItem?>(null) }
     fun open(i: NewItem) { sheet = i }
     sheet?.let { i ->
@@ -259,4 +210,83 @@ private fun dayTime(t: Long): String {
     c.timeInMillis = t
     return when (c.get(java.util.Calendar.DAY_OF_YEAR) - today) { 0 -> Time.clock(t); 1 -> "Tomorrow ${Time.clock(t)}"; -1 -> "Yesterday ${Time.clock(t)}"
         else -> java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.getDefault()).format(java.util.Date(t)) + " " + Time.clock(t) }
+}
+
+/** New today is slow to work out (schedule download, whole Series library, TV guide look-ups): kept in memory and reused. */
+private object NewTodayCache {
+    private val lock = kotlinx.coroutines.sync.Mutex()
+    @Volatile private var key: String? = null
+    @Volatile private var data: NewToday? = null
+    @Volatile private var at = 0L
+    private fun keyOf(mine: List<String>) = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date()) + "|" + mine.joinToString("|")
+
+    /** What was worked out last time for today (even if a little old), to show while refreshing. */
+    fun cached(mine: List<String>): NewToday? = data?.takeIf { key == keyOf(mine) }
+
+    suspend fun load(app: AppContainer, mine: List<String>, maxAgeMs: Long = 30 * 60_000L): NewToday = lock.withLock {
+        val k = keyOf(mine)
+        data?.takeIf { key == k && System.currentTimeMillis() - at < maxAgeMs }?.let { return@withLock it }
+        val fresh = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { build(app, mine) }
+        if (!fresh.failed) { data = fresh; key = k; at = System.currentTimeMillis() }
+        fresh
+    }
+}
+
+/** Starts working out New today in the background (called from Home), so it opens instantly. */
+fun warmNewToday(app: AppContainer) {
+    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch { runCatching { NewTodayCache.load(app, app.prefs.value.myShows) } }
+}
+
+private suspend fun build(app: AppContainer, mine: List<String>): NewToday {
+    val s = app.settings.current()
+    val countries = s.regions.mapNotNull { when (it) { Region.US -> "US"; Region.UK -> "GB"; Region.CA -> "CA"; Region.AU -> "AU"; else -> null } }.ifEmpty { listOf("US") }
+    val eps = runCatching { app.newEpisodes.today(countries) }.getOrDefault(emptyList())
+    val channels = app.db.channels().safeOnce().map { it to words(it.name) }
+    val watching = (app.db.vod().continueWatching().first().map { it.vodKey } + app.db.vod().favoriteKeys().first()).toSet()
+    // Series library by tidy name ("4K: The Kardashians (2022)" → "the kardashians"); regular copies before 4K ones.
+    val library = app.db.vod().allOf(VodKind.SERIES).sortedBy { if (Regex("""(?i)4k|uhd""").containsMatchIn(it.name)) 1 else 0 }
+        .groupBy { norm(it.name) }
+    val items = eps.take(400).map { e ->
+        val series = library[norm(e.show)]?.firstOrNull()
+        val ch = e.network?.let { channelFor(it, channels, e.country) }
+        NewItem(e, ch, series, series != null && series.key in watching)
+    }
+        .toMutableList()
+    // Find the actual showing in your TV guide (channel + time) for the shows that matter most.
+    val now = System.currentTimeMillis()
+    suspend fun findLive(i: NewItem): ShowOnChannel? {
+        val words = norm(i.ep.show).split(' ').filter { it.length > 1 }.take(6).ifEmpty { return null }
+        val match = words.joinToString(" ")
+        val progs = runCatching { app.db.programs().search(match, now - 2 * 3600_000L, now + 30 * 3600_000L, 40) }.getOrDefault(emptyList())
+            .filter { norm(it.title) == norm(i.ep.show) || norm(it.title).startsWith(norm(i.ep.show) + " ") }
+            .filter { it.stop > now }
+        if (progs.isEmpty()) return null
+        val chans = app.db.channels().safeByEpgKeys(progs.map { it.epgKey }.distinct()).groupBy { it.epgKey }
+        return progs.sortedBy { it.start }.firstNotNullOfOrNull { p ->
+            val list = chans[p.epgKey] ?: return@firstNotNullOfOrNull null
+            val ch = list.firstOrNull { c -> i.channel != null && c.id == i.channel.id } ?: list.first()
+            ShowOnChannel(p, ch)
+        }
+    }
+    for (k in items.indices) {
+        val i = items[k]
+        if (i.ep.streaming == null && (i.series != null || i.channel != null || k < 120)) findLive(i)?.let { items[k] = i.copy(live = it, channel = it.channel) }
+    }
+    // Shows you follow: today's episode if there is one, otherwise the next one announced.
+    val followed = mine.mapNotNull { name ->
+        items.firstOrNull { norm(it.ep.show) == norm(name) } ?: runCatching { app.newEpisodes.next(name) }.getOrNull()?.let { e ->
+            val series = library[norm(e.show)]?.firstOrNull()
+            val base = NewItem(e, e.network?.let { channelFor(it, channels, e.country) }, series, true)
+            findLive(base)?.let { base.copy(live = it, channel = it.channel) } ?: base
+        }
+    }.sortedBy { it.time?.takeIf { t -> it.ep.upcoming && t > now - 6 * 3600_000L } ?: Long.MAX_VALUE }
+    val used = HashSet<Long>()
+    fun List<NewItem>.claim() = filter { used.add(it.ep.showId) }
+    val mineItems = followed.claim()
+    val yours = items.filter { it.yours }.claim()
+    val inLibrary = items.filter { it.series != null }.claim()
+    val onChannels = items.filter { it.channel != null }.sortedBy { it.time ?: Long.MAX_VALUE }.claim()
+    val streaming = items.filter { it.ep.streaming != null }.claim().take(60)
+    val other = items.claim().take(60)
+    return NewToday(mineItems, yours, inLibrary, onChannels, streaming, other, eps.isEmpty())
 }

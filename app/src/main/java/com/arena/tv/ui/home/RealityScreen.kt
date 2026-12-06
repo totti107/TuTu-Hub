@@ -104,6 +104,7 @@ fun RealityScreen(onOpenVod: (String) -> Unit = {}) {
     if (editShows) MyShowsDialog("My Reality shows", "Shows you add here are looked for in your TV guide and Series library, next to the built-in ones.",
         mine, { n -> setMine { l -> if (l.any { it.equals(n, true) }) l else l + n } }, { n -> setMine { l -> l - n } }) { editShows = false }
     val data by produceState<RealityData?>(null, mine) {
+      kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
         val now = System.currentTimeMillis()
         val progs = runCatching { app.db.programs().search(Reality.match(mine), now - 24 * 3600_000L, now + 24 * 3600_000L, 3000) }.getOrDefault(emptyList())
         val chans = progs.map { it.epgKey }.distinct().chunked(500).flatMap { app.db.channels().safeByEpgKeys(it) }.groupBy { it.epgKey }
@@ -123,6 +124,7 @@ fun RealityScreen(onOpenVod: (String) -> Unit = {}) {
             channels = channels,
             series = runCatching { Reality.library(app, com.arena.tv.data.VodKind.SERIES, mine) }.getOrDefault(emptyList()),
         )
+      }
     }
     fun watchLive(ch: ChannelEntity) = PlayerActivity.start(context, ch.id, listOf(ch.id), null)
     var notice by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }

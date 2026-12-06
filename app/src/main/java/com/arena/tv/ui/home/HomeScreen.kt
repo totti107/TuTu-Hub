@@ -143,6 +143,8 @@ fun HomeScreen(a: HomeActions) {
     val update by vm.update.collectAsStateWithLifecycle()
     val latest by vm.latest.collectAsStateWithLifecycle()
     val context = androidx.compose.ui.platform.LocalContext.current
+    // Work out New today in the background shortly after Home opens, so the screen opens instantly.
+    LaunchedEffect(Unit) { kotlinx.coroutines.delay(5_000); warmNewToday(context.app) }
     val st by remember { context.app.settings.flow }.collectAsStateWithLifecycle(initialValue = null)
     HomeContent(HomeData(channels, movies, series, favorites, hasSource, logos, mp, sp, resume, games, { vm.reload() }, { vm.updateTile() },
         vm.version, update, latest?.version, expiry = st?.let { com.arena.tv.data.Expiry.homeWarning(it.playlists) }), a)
