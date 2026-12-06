@@ -189,7 +189,10 @@ private fun CategoryPane(vm: LiveTvViewModel, sporty: Boolean, modifier: Modifie
     }
     val shown = groups.filter { (!sporty || isSportyGroup(it.groupTitle)) && (gq.isBlank() || it.groupTitle.contains(gq, true)) }
     fun pick(s: Section) { vm.section.value = s; vm.query.value = "" }
-    LazyColumn(modifier.panel(), contentPadding = PaddingValues(12.dp)) {
+    // ▲ / ▼ on the right: one page of categories per press (remote), or drag (touch).
+    val catState = androidx.compose.foundation.lazy.rememberLazyListState()
+    Box(modifier.panel()) {
+    LazyColumn(Modifier.fillMaxSize().padding(end = 30.dp), state = catState, contentPadding = PaddingValues(12.dp)) {
         header?.let { h -> item { Box(Modifier.padding(bottom = 10.dp)) { h() } } }
         item {
             com.arena.tv.ui.components.TvTextField(gq, { vm.groupQuery.value = it }, Modifier.fillMaxWidth().padding(bottom = 8.dp),
@@ -211,6 +214,8 @@ private fun CategoryPane(vm: LiveTvViewModel, sporty: Boolean, modifier: Modifie
                     { if (g.adult && !vm.parental.isUnlocked()) pinFor = sec else pick(sec) }, dim = g.adult && !open)
             }
         }
+    }
+        com.arena.tv.ui.components.PageScroller(catState, Modifier.align(Alignment.CenterEnd))
     }
 }
 
@@ -287,7 +292,8 @@ private fun ChannelList(vm: LiveTvViewModel, modifier: Modifier, wide: Boolean =
     LaunchedEffect(vm.focusSelected.collectAsStateWithLifecycle().value) {
         if (vm.focusSelected.value) { kotlinx.coroutines.delay(150); runCatching { selectedFocus.requestFocus() }; vm.focusSelected.value = false }
     }
-    LazyColumn(modifier, state = listState, contentPadding = PaddingValues(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Box(modifier) {
+    LazyColumn(Modifier.fillMaxSize().padding(end = 32.dp), state = listState, contentPadding = PaddingValues(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         itemsIndexed(channels, key = { _, c -> c.id }) { i, ch ->
             Box(if (selected?.id == ch.id) Modifier.focusRequester(selectedFocus) else Modifier) {
                 ChannelCard(i + 1, ch, guide[ch.id], wide && selected?.id == ch.id, ch.id in favs,
@@ -295,6 +301,8 @@ private fun ChannelList(vm: LiveTvViewModel, modifier: Modifier, wide: Boolean =
                     onFav = { vm.toggleFavorite(ch.id) }, onMenu = { vm.menuFor.value = ch })
             }
         }
+    }
+        com.arena.tv.ui.components.PageScroller(listState, Modifier.align(Alignment.CenterEnd))
     }
 }
 

@@ -146,8 +146,25 @@ fun HomeScreen(a: HomeActions) {
     // Work out New today in the background shortly after Home opens, so the screen opens instantly.
     LaunchedEffect(Unit) { kotlinx.coroutines.delay(5_000); warmNewToday(context.app) }
     val st by remember { context.app.settings.flow }.collectAsStateWithLifecycle(initialValue = null)
-    HomeContent(HomeData(channels, movies, series, favorites, hasSource, logos, mp, sp, resume, games, { vm.reload() }, { vm.updateTile() },
-        vm.version, update, latest?.version, expiry = st?.let { com.arena.tv.data.Expiry.homeWarning(it.playlists) }), a)
+    // Back on Home: once shows "Press Back again to exit", twice (within 2.5 s) closes TuTu.
+    var backAt by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    var hint by remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.activity.compose.BackHandler {
+        val now = System.currentTimeMillis()
+        if (now - backAt < 2_500) {
+            context.app.miniPlayer.value = null
+            com.arena.tv.ui.player.Streams.releaseShared()
+            (context as? android.app.Activity)?.finishAndRemoveTask()
+        } else { backAt = now; hint = true }
+    }
+    LaunchedEffect(backAt) { if (hint) { kotlinx.coroutines.delay(2_500); hint = false } }
+    Box(Modifier.fillMaxSize()) {
+        HomeContent(HomeData(channels, movies, series, favorites, hasSource, logos, mp, sp, resume, games, { vm.reload() }, { vm.updateTile() },
+            vm.version, update, latest?.version, expiry = st?.let { com.arena.tv.data.Expiry.homeWarning(it.playlists) }), a)
+        if (hint) Text("Press Back again to exit TuTu", color = Color.Black, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 36.dp).clip(RoundedCornerShape(20.dp)).background(Color.White)
+                .padding(horizontal = 20.dp, vertical = 10.dp))
+    }
 }
 
 @Composable
