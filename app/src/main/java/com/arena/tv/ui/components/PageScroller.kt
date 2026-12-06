@@ -38,7 +38,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
@@ -57,27 +58,47 @@ suspend fun LazyListState.page(down: Boolean) {
     animateScrollToItem(target)
 }
 
-/**
- * Remote: CH+ / CH− (or Page up / down) on any item of the list jumps one screenful, keeping the focus on an item there.
- * Put it on the list itself (or a box around it).
- */
-fun Modifier.pageKeys(state: LazyListState): Modifier = composed {
-    val focus = androidx.compose.ui.platform.LocalFocusManager.current
-    // Whether the focus is still inside this list (updated right away as the focus moves).
-    val inside = remember { booleanArrayOf(false) }
-    onFocusChanged { inside[0] = it.hasFocus }.onPreviewKeyEvent { e ->
+/** Remembers which list item has the remote's focus and how to put the focus on each item (for CH+ / CH− paging). */
+class ListPager(val state: LazyListState) {
+    internal val requesters = HashMap<Any, FocusRequester>()
+    internal var focused: Any? = null
+
+    /** Scrolls one screenful and puts the focus on the item at the same spot (never outside the list). */
+    suspend fun page(down: Boolean) {
+        val info = state.layoutInfo
+        val cur = info.visibleItemsInfo.firstOrNull { it.key == focused } ?: return
+        val n = info.visibleItemsInfo.size.coerceAtLeast(2) - 1
+        val total = info.totalItemsCount
+        val rowInView = cur.index - state.firstVisibleItemIndex
+        val target = (cur.index + if (down) n else -n).coerceIn(0, (total - 1).coerceAtLeast(0))
+        state.scrollToItem((target - rowInView).coerceAtLeast(0))
+        androidx.compose.runtime.withFrameNanos { }
+        val best = state.layoutInfo.visibleItemsInfo.filter { requesters.containsKey(it.key) }.minByOrNull { kotlin.math.abs(it.index - target) } ?: return
+        runCatching { requesters[best.key]?.requestFocus() }
+    }
+}
+
+@Composable
+fun rememberListPager(state: LazyListState): ListPager = remember(state) { ListPager(state) }
+
+/** Marks a list item (by the same key as in the list) so CH+ / CH− paging can land on it. */
+fun Modifier.pagerItem(pager: ListPager, key: Any): Modifier = composed {
+    val r = remember { FocusRequester() }
+    androidx.compose.runtime.DisposableEffect(pager, key) {
+        pager.requesters[key] = r
+        onDispose { if (pager.requesters[key] === r) pager.requesters.remove(key) }
+    }
+    focusRequester(r).onFocusChanged { if (it.hasFocus) pager.focused = key }
+}
+
+/** Remote: CH+ / CH− (or Page up / down) on any item of the list jumps one screenful. Put it on the list. */
+fun Modifier.pageKeys(pager: ListPager): Modifier = composed {
+    val scope = rememberCoroutineScope()
+    onPreviewKeyEvent { e ->
         val up = e.key == Key.ChannelUp || e.key == Key.PageUp
         val down = e.key == Key.ChannelDown || e.key == Key.PageDown
         if (!up && !down) return@onPreviewKeyEvent false
-        if (e.type == KeyEventType.KeyDown) {
-            val n = state.layoutInfo.visibleItemsInfo.size.coerceAtLeast(2) - 1
-            val dir = if (down) FocusDirection.Down else FocusDirection.Up
-            for (i in 0 until n) {
-                if (!focus.moveFocus(dir)) break
-                // Went past the first / last item (onto the buttons above): step back and stop there.
-                if (!inside[0]) { focus.moveFocus(if (down) FocusDirection.Up else FocusDirection.Down); break }
-            }
-        }
+        if (e.type == KeyEventType.KeyDown) scope.launch { pager.page(down) }
         true
     }
 }

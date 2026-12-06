@@ -7,7 +7,7 @@ plugins {
     id("app.cash.paparazzi")
 }
 
-val appVersion = "3.28.2"
+val appVersion = "3.28.3"
 
 android {
     namespace = "com.arena.tv"
@@ -74,6 +74,7 @@ android {
     }
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
     }
 }
 
@@ -129,4 +130,24 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    // Remote-control behaviour tests (key presses on Compose screens, run on the JVM).
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation(composeBom)
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+// Robolectric (remote-control tests) needs an Android runtime jar: fetched by Gradle, then used offline.
+val robolectricRuntime: Configuration by configurations.creating
+dependencies { robolectricRuntime("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7") }
+val robolectricJars = tasks.register<Copy>("robolectricJars") {
+    from(robolectricRuntime)
+    into(layout.buildDirectory.dir("robolectric-jars"))
+    // Already there (downloaded earlier): nothing to fetch.
+    onlyIf { layout.buildDirectory.dir("robolectric-jars").get().asFile.listFiles()?.any { it.name.endsWith(".jar") } != true }
+}
+tasks.withType<Test>().configureEach {
+    dependsOn(robolectricJars)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", layout.buildDirectory.dir("robolectric-jars").get().asFile.absolutePath)
 }

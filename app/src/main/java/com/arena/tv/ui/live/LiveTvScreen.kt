@@ -9,6 +9,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import com.arena.tv.ui.components.holdOk
 import com.arena.tv.ui.components.pageKeys
+import com.arena.tv.ui.components.pagerItem
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.horizontalScroll
@@ -192,17 +193,18 @@ private fun CategoryPane(vm: LiveTvViewModel, sporty: Boolean, modifier: Modifie
     fun pick(s: Section) { vm.section.value = s; vm.query.value = "" }
     // ▲ / ▼ on the right: one page of categories per press (remote), or drag (touch).
     val catState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val catPager = com.arena.tv.ui.components.rememberListPager(catState)
     Box(modifier.panel()) {
-    LazyColumn(Modifier.fillMaxSize().padding(end = 30.dp).pageKeys(catState), state = catState, contentPadding = PaddingValues(12.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(end = 30.dp).pageKeys(catPager), state = catState, contentPadding = PaddingValues(12.dp)) {
         header?.let { h -> item { Box(Modifier.padding(bottom = 10.dp)) { h() } } }
         item {
             com.arena.tv.ui.components.TvTextField(gq, { vm.groupQuery.value = it }, Modifier.fillMaxWidth().padding(bottom = 8.dp),
                 placeholder = { Text("Search categories…") }, singleLine = true, shape = RoundedCornerShape(16.dp))
         }
-        if (!sporty) item { PaneItem("All Channels", total, section == Section.All, { pick(Section.All) }) }
+        if (!sporty) item(key = "all") { Box(Modifier.pagerItem(catPager, "all")) { PaneItem("All Channels", total, section == Section.All, { pick(Section.All) }) } }
         item { PaneLabel("My collection") }
-        item { PaneItem("Favorites", favs, section == Section.Favorites, { pick(Section.Favorites) }) }
-        if (!sporty) item { PaneItem("Recent", recents, section == Section.Recent, { pick(Section.Recent) }) }
+        item(key = "fav") { Box(Modifier.pagerItem(catPager, "fav")) { PaneItem("Favorites", favs, section == Section.Favorites, { pick(Section.Favorites) }) } }
+        if (!sporty) item(key = "recent") { Box(Modifier.pagerItem(catPager, "recent")) { PaneItem("Recent", recents, section == Section.Recent, { pick(Section.Recent) }) } }
         if (shown.map { it.playlistId }.distinct().size <= 1) item { PaneLabel(if (sporty) "Sports categories" else "Playlist categories") }
         // Several playlists: each gets its own labelled list, so switching one off clearly removes its categories.
         val multi = shown.map { it.playlistId }.distinct().size > 1
@@ -211,8 +213,10 @@ private fun CategoryPane(vm: LiveTvViewModel, sporty: Boolean, modifier: Modifie
             items(list, key = { "${it.playlistId}|${it.groupTitle}" }) { g ->
                 val sec = Section.Group(g.groupTitle, g.playlistId)
                 // Adult categories are locked: the PIN is asked before they open.
-                PaneItem(if (g.adult && !open) "🔒 ${g.groupTitle}" else g.groupTitle, g.count, section == sec,
-                    { if (g.adult && !vm.parental.isUnlocked()) pinFor = sec else pick(sec) }, dim = g.adult && !open)
+                Box(Modifier.pagerItem(catPager, "${g.playlistId}|${g.groupTitle}")) {
+                    PaneItem(if (g.adult && !open) "🔒 ${g.groupTitle}" else g.groupTitle, g.count, section == sec,
+                        { if (g.adult && !vm.parental.isUnlocked()) pinFor = sec else pick(sec) }, dim = g.adult && !open)
+                }
             }
         }
     }
@@ -294,9 +298,10 @@ private fun ChannelList(vm: LiveTvViewModel, modifier: Modifier, wide: Boolean =
         if (vm.focusSelected.value) { kotlinx.coroutines.delay(150); runCatching { selectedFocus.requestFocus() }; vm.focusSelected.value = false }
     }
     Box(modifier) {
-    LazyColumn(Modifier.fillMaxSize().padding(end = 32.dp).pageKeys(listState), state = listState, contentPadding = PaddingValues(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val pager = com.arena.tv.ui.components.rememberListPager(listState)
+    LazyColumn(Modifier.fillMaxSize().padding(end = 32.dp).pageKeys(pager), state = listState, contentPadding = PaddingValues(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         itemsIndexed(channels, key = { _, c -> c.id }) { i, ch ->
-            Box(if (selected?.id == ch.id) Modifier.focusRequester(selectedFocus) else Modifier) {
+            Box((if (selected?.id == ch.id) Modifier.focusRequester(selectedFocus) else Modifier).pagerItem(pager, ch.id)) {
                 ChannelCard(i + 1, ch, guide[ch.id], wide && selected?.id == ch.id, ch.id in favs,
                     onClick = { if (wide && selected?.id != ch.id) vm.select(ch) else play(ch) },
                     onFav = { vm.toggleFavorite(ch.id) }, onMenu = { vm.menuFor.value = ch })
