@@ -1,0 +1,73 @@
+name: Build TuTu for Windows
+
+# The Windows app (desktop/). Separate from the Android build: its releases are never "latest",
+# so the TV app's updater keeps seeing only Android versions.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/windows.yml'
+      - 'app/src/main/java/com/arena/tv/data/XtreamClient.kt'
+      - 'app/src/main/java/com/arena/tv/data/M3uParser.kt'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # VLC's engine (libvlc + plugins) goes inside the installer, so nothing else needs installing.
+      - name: Bundle VLC's engine
+        shell: pwsh
+        run: |
+          $v = "3.0.21"
+          Invoke-WebRequest "https://download.videolan.org/pub/videolan/vlc/$v/win64/vlc-$v-win64.zip" -OutFile vlc.zip
+          Expand-Archive vlc.zip -DestinationPath vlcx
+          $src = "vlcx/vlc-$v"
+          New-Item -ItemType Directory -Force desktop/resources/windows/vlc | Out-Null
+          Copy-Item "$src/libvlc.dll","$src/libvlccore.dll" desktop/resources/windows/vlc/
+          Copy-Item -Recurse "$src/plugins" desktop/resources/windows/vlc/plugins
+
+      - name: Tests
+        run: ./gradlew :desktop:test --no-daemon
+
+      - name: Build installer
+        run: ./gradlew :desktop:packageExe --no-daemon
+
+      - name: Find installer
+        id: exe
+        run: |
+          f=$(ls desktop/build/compose/binaries/main/exe/*.exe | head -1)
+          v=$(sed -n 's/^val desktopVersion = "\(.*\)"/\1/p' desktop/build.gradle.kts)
+          cp "$f" "TuTuTV-Windows-Setup-$v.exe"
+          echo "file=TuTuTV-Windows-Setup-$v.exe" >> "$GITHUB_OUTPUT"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          git log -1 --pretty=%B | grep -v -E '^(Co-Authored-By|Claude-Session):' > notes.txt
+
+      - name: Publish
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: windows-v${{ steps.exe.outputs.version }}-${{ github.run_number }}
+          name: TuTu TV for Windows ${{ steps.exe.outputs.version }}
+          body_path: notes.txt
+          make_latest: false
+          files: ${{ steps.exe.outputs.file }}

@@ -3,6 +3,12 @@ name: Build TuTu
 on:
   push:
     branches: [main]
+    # The Windows app has its own workflow (windows.yml).
+    paths-ignore:
+      - 'desktop/**'
+      - '.github/workflows/windows.yml'
+      - 'ROLLBACK.md'
+      - 'WINDOWS.md'
   workflow_dispatch:
 
 permissions:
