@@ -84,3 +84,4 @@ If sound gets worse (e.g. soundbar Dolby), revert the extension mode / dependenc
 - 3.28.1 = build 1045 (page bar is a focus stop between lists, ▲/▼ page while on it; CH+/CH− page through category and channel lists).
 - 3.28.2 = build 1046 (CH+ paging stops at the first item instead of jumping to the top bar).
 - 3.28.3 = build 1047 (CH+/CH− paging rewritten: scroll a page then focus the item there; never leaves the list; covered by remote-key tests).
+- 3.28.4 = build 1048 (scores in the corner: unpin/remove takes effect at once; Live scores panel lists on-screen scores with ✕ Remove and Turn off all).

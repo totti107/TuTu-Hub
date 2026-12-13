@@ -134,6 +134,24 @@ class PlayerActivity : ComponentActivity() {
     /** The current stream was opened with the hidden-caption search. */
     private var captionSearch = false
     private var playJob: Job? = null
+    /** Picks the scores shown in the corner (also says why each one is there). */
+    val scoreTicker by lazy { com.arena.tv.sports.ScoreTicker(app) }
+
+    /** Takes a game's score off the screen (it's unpinned too). */
+    fun hideScore(g: com.arena.tv.sports.Game) = lifecycleScope.launch {
+        val dayAgo = System.currentTimeMillis() - 24 * 3600_000L
+        app.settings.updatePrefs { p ->
+            p.copy(pinnedGames = p.pinnedGames.filter { it.substringBefore('@') != g.id },
+                hiddenScores = (p.hiddenScores.filter { (it.substringAfter('@').toLongOrNull() ?: 0) > dayAgo } + "${g.id}@${g.startMillis}").distinct())
+        }
+        ui.value = ui.value.copy(scores = ui.value.scores.filter { it.id != g.id })
+    }
+
+    /** Turns every score off while watching (Settings → Sports → Scores while watching turns them back on). */
+    fun hideAllScores() = lifecycleScope.launch {
+        app.settings.updatePrefs { it.copy(scorePinned = false, scoreTeams = false, scoreThisChannel = false) }
+        ui.value = ui.value.copy(scores = emptyList())
+    }
     /** Live pause / rewind loop for the channel on screen (TS channels, Settings → Playback → Live pause). */
     private var shift: LiveBuffer? = null
     /** Channels where live pause failed: played normally. */
@@ -177,7 +195,7 @@ class PlayerActivity : ComponentActivity() {
         }
         // Scores in the corner: pinned games, your teams, the game on this channel.
         lifecycleScope.launch {
-            val ticker = com.arena.tv.sports.ScoreTicker(app)
+            val ticker = scoreTicker
             val last = HashMap<String, String>()
             var clear: Job? = null
             while (true) {
@@ -185,7 +203,11 @@ class PlayerActivity : ComponentActivity() {
                 val changed = list.filter { g -> val k = "${g.home.score}-${g.away.score}"; val prev = last.put(g.id, k); prev != null && prev != k }.map { it.id }.toSet()
                 ui.value = ui.value.copy(scores = list, goals = if (changed.isEmpty()) ui.value.goals else changed)
                 if (changed.isNotEmpty()) { clear?.cancel(); clear = launch { delay(15_000); ui.value = ui.value.copy(goals = emptySet()) } }
-                delay(if (list.any { it.isLive }) 30_000 else 90_000)
+                // Wait for the next refresh, or less if a score setting changes (unpinned, removed, a team unfollowed).
+                val before = app.prefs.value.let { Triple(it.pinnedGames, it.hiddenScores, listOf(it.scorePinned, it.scoreTeams, it.scoreThisChannel)) }
+                kotlinx.coroutines.withTimeoutOrNull(if (list.any { it.isLive }) 30_000L else 90_000L) {
+                    app.prefs.first { it.let { p -> Triple(p.pinnedGames, p.hiddenScores, listOf(p.scorePinned, p.scoreTeams, p.scoreThisChannel)) } != before }
+                }
             }
         }
         // Keeps "LIVE / -7s" up to date while the controls are showing.

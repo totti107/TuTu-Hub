@@ -444,10 +444,21 @@ private fun ScoresPanel(a: PlayerActivity) {
                 .getOrDefault(emptyList()).filter { it.isLive }
         }.sortedBy { com.arena.tv.sports.Leagues.all.indexOf(it.league) }
     }
+    val onScreen = a.ui.value.scores
     when {
         games == null -> Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) { CircularProgressIndicator() }
-        games!!.isEmpty() -> Text("No live games right now.", color = ArenaColors.Muted, modifier = Modifier.padding(16.dp))
         else -> LazyColumn {
+            // Scores in the corner right now, each with why it's there and a way to take it off.
+            if (onScreen.isNotEmpty()) {
+                item { Text("ON YOUR SCREEN", color = ArenaColors.Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 20.dp, top = 4.dp)) }
+                items(onScreen, key = { "s" + it.id }) { g ->
+                    val score = if (g.headToHead) "${g.home.shortName} ${g.home.score ?: 0} – ${g.away.score ?: 0} ${g.away.shortName}" else g.title ?: g.league.name
+                    PanelRow("✕  Remove $score", a.scoreTicker.reason(g).let { r -> if (r == "Your team") "Shown because it's your team · removes it for this game" else "$r · removes it for this game" }) { a.hideScore(g) }
+                }
+                item { PanelRow("Turn off all scores on screen", "Turn them back on in Settings → Sports → Scores while watching") { a.hideAllScores() } }
+                item { Text("LIVE NOW", color = ArenaColors.Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 20.dp, top = 12.dp)) }
+            }
+            if (games!!.isEmpty()) item { Text("No live games right now.", color = ArenaColors.Muted, modifier = Modifier.padding(16.dp)) }
             items(games!!, key = { it.id }) { g ->
                 val score = if (g.headToHead) "${g.home.shortName} ${g.home.score ?: 0} – ${g.away.score ?: 0} ${g.away.shortName}" else g.title ?: g.league.name
                 PanelRow(score, "${g.league.sport.emoji} ${g.league.shortName} · ${g.statusText}") { a.watchGame(g) }

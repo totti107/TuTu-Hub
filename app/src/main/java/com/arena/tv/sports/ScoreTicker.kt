@@ -32,7 +32,21 @@ class ScoreTicker(private val c: AppContainer) {
         val here = if (p.scoreThisChannel && channelId != null) all.filter { it.isLive }.take(40).filter { g ->
             runCatching { c.finder.find(g, emptyList()) }.getOrDefault(emptyList()).any { it.channelId == channelId && it.score >= 40 }
         }.map { it.id }.toSet() else emptySet()
-        return shown(all, p, pinned, teams, channelId, here)
+        val hidden = p.hiddenScores.map { it.substringBefore('@') }.toSet()
+        lastPinned = pinned; lastTeams = teams; lastHere = here
+        return shown(all, p, pinned, teams, channelId, here).filter { it.id !in hidden }
+    }
+
+    private var lastPinned: Set<String> = emptySet()
+    private var lastTeams: Set<String> = emptySet()
+    private var lastHere: Set<String> = emptySet()
+
+    /** Why a game is in the corner: "Pinned", "Your team", "On this channel". */
+    fun reason(g: Game): String = when {
+        g.id in lastPinned -> "Pinned"
+        g.home.key(g.league.sport) in lastTeams || g.away.key(g.league.sport) in lastTeams -> "Your team"
+        g.id in lastHere -> "On this channel"
+        else -> ""
     }
 
     private fun shown(games: List<Game>, p: com.arena.tv.data.Prefs, pinned: Set<String>, teams: Set<String>, channelId: String?, here: Set<String> = emptySet()): List<Game> {

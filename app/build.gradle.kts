@@ -7,7 +7,7 @@ plugins {
     id("app.cash.paparazzi")
 }
 
-val appVersion = "3.28.3"
+val appVersion = "3.28.4"
 
 android {
     namespace = "com.arena.tv"

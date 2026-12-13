@@ -110,6 +110,8 @@ data class Prefs(
     val scoreStyle: String = "rows",
     /** Pinned games as "gameId@startMillis" (old ones are dropped automatically). */
     val pinnedGames: List<String> = emptyList(),
+    /** Games removed from the corner while watching ("gameId@startMillis"; they stay hidden for that game only). */
+    val hiddenScores: List<String> = emptyList(),
     /** Movies & series update: daily (overnight), 3days, weekly or manual. */
     val vodSchedule: String = "daily",
     /** Sports center "For you" layout: spotlight (big featured game), rows (featured row, no banner) or list (compact list). */
